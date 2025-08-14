@@ -36,12 +36,11 @@ This feature provides a console-based Git LFS lock management application that a
 
 #### Acceptance Criteria
 
-1. WHEN the user presses Space THEN the system SHALL toggle selection of the current row
-2. WHEN the user presses 'v' THEN the system SHALL enter visual mode for range selection
-3. WHEN in visual mode and the user moves the cursor THEN the system SHALL extend the selection range
-4. WHEN the user presses 'V' THEN the system SHALL select all visible files
-5. WHEN the user presses Space in visual mode THEN the system SHALL complete the visual selection
-6. WHEN files are selected THEN the system SHALL visually indicate the selected state
+1. WHEN the user presses 'v' THEN the system SHALL enter visual mode for range selection
+2. WHEN in visual mode and the user moves the cursor THEN the system SHALL extend the selection range
+3. WHEN the user presses 'V' THEN the system SHALL select all visible files
+4. WHEN in visual mode and the user presses Space THEN the system SHALL complete the visual selection
+5. WHEN files are selected THEN the system SHALL visually indicate the selected state
 
 ### Requirement 4
 
@@ -64,8 +63,9 @@ This feature provides a console-based Git LFS lock management application that a
 1. WHEN the user presses '/' THEN the system SHALL open a search input field
 2. WHEN the user enters search text THEN the system SHALL filter the table to show only matching rows
 3. WHEN searching THEN the system SHALL match against the entire row content including username and filename
-4. WHEN the search is cleared THEN the system SHALL display all locked files again
-5. WHEN no matches are found THEN the system SHALL display an appropriate message
+4. WHEN the user presses ESC during a committed search THEN the system SHALL clear the search and return to normal mode while maintaining cursor position
+5. WHEN the search is cleared THEN the system SHALL display all locked files again
+6. WHEN no matches are found THEN the system SHALL display an appropriate message
 
 ### Requirement 6
 

@@ -82,6 +82,7 @@ Component FTableComponent::CreateComponent()
 		auto TerminalSize = Terminal::Size();
 		const int OverheadLines = 30; // Conservative estimate of UI overhead
 		const int MaxVisibleRows = std::max(10, TerminalSize.dimy - OverheadLines);
+		const int PaddingRows = 5; // Add 5 empty rows for padding
 		int ViewportStart = 0;
 		
 		if (!FilteredLocks.empty() && Cursor >= 0)
@@ -89,31 +90,72 @@ Component FTableComponent::CreateComponent()
 			// Keep cursor in the middle of the viewport when possible
 			ViewportStart = std::max(0, Cursor - MaxVisibleRows / 2);
 			
-			// Adjust if we're near the end
-			int MaxStart = std::max(0, static_cast<int>(FilteredLocks.size()) - MaxVisibleRows);
+			// Adjust if we're near the end, accounting for padding
+			int TotalContentRows = static_cast<int>(FilteredLocks.size()) + PaddingRows;
+			int MaxStart = std::max(0, TotalContentRows - MaxVisibleRows);
 			ViewportStart = std::min(ViewportStart, MaxStart);
 		}
 		
 		// Add visible rows to the display
 		int VisibleCount = 0;
+		
+		// Add real data rows
 		for (int i = ViewportStart; i < static_cast<int>(Rows.size()) && VisibleCount < MaxVisibleRows; ++i)
 		{
 			AllElements.push_back(Rows[i]);
 			VisibleCount++;
 		}
 		
-		// Add padding rows at the end to allow scrolling past the last real entry
-		const int PaddingRows = 5; // Add 5 empty rows for padding
-		int PaddingAdded = 0;
-		while (VisibleCount < MaxVisibleRows && PaddingAdded < PaddingRows)
+		// Add padding rows to prevent last files from being hidden behind log view
+		int RealRowsShown = std::min(static_cast<int>(Rows.size()) - ViewportStart, VisibleCount);
+		int RemainingSpace = MaxVisibleRows - VisibleCount;
+		int PaddingToAdd = std::min(PaddingRows, RemainingSpace);
+		
+		// Add padding if we're showing the end of the real data or if cursor is in padding area
+		// Only add padding for larger datasets where it's actually useful
+		bool ShowingEndOfData = (ViewportStart + RealRowsShown >= static_cast<int>(Rows.size()));
+		bool CursorInPaddingArea = (Cursor > static_cast<int>(FilteredLocks.size()) - 1);
+		bool HasEnoughDataForPadding = (FilteredLocks.size() > 10);
+		
+		if ((ShowingEndOfData || CursorInPaddingArea) && PaddingToAdd > 0 && HasEnoughDataForPadding)
 		{
-			// Only add padding if we're showing the end of the real data
-			if (ViewportStart + VisibleCount >= static_cast<int>(Rows.size()))
+			auto Widths = CalculateColumnWidths();
+			for (int i = 0; i < PaddingToAdd; ++i)
 			{
-				AllElements.push_back(text("") | size(HEIGHT, EQUAL, 1)); // Empty padding row
-				PaddingAdded++;
+				// Create invisible padding rows with proper column structure
+				auto PaddingRow = hbox({
+					text(" ") | size(WIDTH, EQUAL, Widths.CursorWidth),
+					separator(),
+					text(" ") | size(WIDTH, EQUAL, Widths.UserWidth),
+					separator(),
+					text(" ") | size(WIDTH, EQUAL, Widths.FileWidth),
+					separator(),
+					text(" ") | flex,
+					separator(),
+					text(" ") | size(WIDTH, EQUAL, Widths.StatusWidth)
+				});
+				
+				// Show cursor indicator if cursor is in this padding row
+				int PaddingRowIndex = static_cast<int>(FilteredLocks.size()) + i;
+				if (Cursor == PaddingRowIndex)
+				{
+					// Make this padding row show the cursor
+					PaddingRow = hbox({
+						text(">") | size(WIDTH, EQUAL, Widths.CursorWidth),
+						separator(),
+						text(" ") | size(WIDTH, EQUAL, Widths.UserWidth),
+						separator(),
+						text(" ") | size(WIDTH, EQUAL, Widths.FileWidth),
+						separator(),
+						text(" ") | flex,
+						separator(),
+						text(" ") | size(WIDTH, EQUAL, Widths.StatusWidth)
+					}) | bgcolor(Color::RGB(92, 74, 26)); // Yellow cursor background
+				}
+				
+				AllElements.push_back(PaddingRow);
+				VisibleCount++;
 			}
-			VisibleCount++;
 		}
 		
 		// Add scroll indicators if needed
@@ -207,13 +249,11 @@ Component FTableComponent::CreateComponent()
 			{
 				SelectRange(VisualStart, Cursor);
 				SetVisualMode(false);
+				bWaitingForSecondG = false; // Reset g sequence
+				return true;
 			}
-			else
-			{
-				ToggleSelection();
-			}
-			bWaitingForSecondG = false; // Reset g sequence
-			return true;
+			// Space key does nothing in normal mode
+			return false;
 		}
 		if (event == Event::Character('v'))
 		{
@@ -243,10 +283,32 @@ void FTableComponent::MoveCursor(int Delta)
 
 	int NewCursor = Cursor + Delta;
 	const int PaddingRows = 5; // Same as in render method
-	int MaxIndex = static_cast<int>(FilteredLocks.size()) - 1 + PaddingRows; // Allow cursor in padding area
+	int MaxDataIndex = static_cast<int>(FilteredLocks.size()) - 1;
+	int MaxIndexWithPadding = MaxDataIndex + PaddingRows;
 	
-	// Clamp to valid range (including padding)
-	Cursor = std::max(0, std::min(NewCursor, MaxIndex));
+	// Allow cursor to move into padding area only when:
+	// 1. We have many rows (more than 10 to make padding useful)
+	// 2. We're moving down from the last data row
+	// 3. The movement is positive (going down)
+	bool AllowPadding = (FilteredLocks.size() > 10) && (Cursor >= MaxDataIndex) && (Delta > 0);
+	
+	if (NewCursor > MaxDataIndex)
+	{
+		if (AllowPadding)
+		{
+			Cursor = std::min(NewCursor, MaxIndexWithPadding);
+		}
+		else
+		{
+			// Otherwise clamp to data bounds
+			Cursor = MaxDataIndex;
+		}
+	}
+	else
+	{
+		// Normal movement within data bounds
+		Cursor = std::max(0, NewCursor);
+	}
 }
 
 void FTableComponent::SetCursor(int Index)
@@ -260,7 +322,8 @@ void FTableComponent::SetCursor(int Index)
 
 	int MaxIndex = static_cast<int>(FilteredLocks.size()) - 1;
 	
-	// Clamp to valid range
+	// SetCursor should always clamp to data bounds (no padding allowed)
+	// This maintains compatibility with existing code and tests
 	Cursor = std::max(0, std::min(Index, MaxIndex));
 }
 

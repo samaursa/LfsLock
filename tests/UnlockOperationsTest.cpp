@@ -153,22 +153,24 @@ TEST_F(UnlockOperationsTest, Selection_ToggleInvalidIndex_HandlesGracefully)
     EXPECT_TRUE(TableComponent->GetSelectedIndices().empty());
 }
 
-// Test space key selection behavior
-TEST_F(UnlockOperationsTest, Selection_SpaceKey_TogglesCurrentRow)
+// Test space key behavior - should only work in visual mode
+TEST_F(UnlockOperationsTest, Selection_SpaceKey_OnlyWorksInVisualMode)
 {
     // Set cursor to position 2
     TableComponent->SetCursor(2);
     
-    // Press space to toggle selection
+    // Press space in normal mode - should do nothing
+    EXPECT_FALSE(SimulateKeyEvent(Event::Character(' ')));
+    EXPECT_TRUE(TableComponent->GetSelectedIndices().empty());
+    
+    // Enter visual mode and use space to select
+    EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
     
     const auto& Selected = TableComponent->GetSelectedIndices();
     EXPECT_EQ(Selected.size(), 1);
     EXPECT_TRUE(Selected.find(2) != Selected.end());
-    
-    // Press space again to deselect
-    EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_TRUE(TableComponent->GetSelectedIndices().empty());
+    EXPECT_FALSE(TableComponent->IsVisualMode()); // Should exit visual mode
 }
 
 // Test visual mode selection for unlock operations

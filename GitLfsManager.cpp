@@ -198,6 +198,14 @@ Component FGitLFSManager::CreateComponent()
 			// Escape key handling
 			if (event == Event::Escape)
 			{
+				// If there's an active search, clear it while maintaining cursor position
+				if (!SearchText.empty())
+				{
+					SearchText.clear();
+					LOG_INFO("Search cleared", "UI");
+					return true;
+				}
+				
 				// Clear all selections and exit modes
 				Table->ClearSelections();
 				Table->SetVisualMode(false);
@@ -245,11 +253,7 @@ Component FGitLFSManager::CreateComponent()
 				}
 				return true;
 			}
-			if (event == Event::Character(' '))
-			{
-				Table->ToggleSelection();
-				return true;
-			}
+
 			if (event == Event::Character('v'))
 			{
 				Table->SetVisualMode(!Table->IsVisualMode());
@@ -593,7 +597,7 @@ void FGitLFSManager::UnlockCurrentFile(bool bForce)
 	if (bForce)
 	{
 		UnlockOperations.emplace_back(
-			GitCommands->ForceUnlockFileAsync(FilePath, ErrorCallback),
+			GitCommands->ForceUnlockFileAsync(FilePath, ErrorCallback, {}, [this]() { TriggerUIRefresh(); }),
 			FilePath,
 			true
 		);
@@ -601,7 +605,7 @@ void FGitLFSManager::UnlockCurrentFile(bool bForce)
 	else
 	{
 		UnlockOperations.emplace_back(
-			GitCommands->UnlockFileAsync(FilePath, ErrorCallback),
+			GitCommands->UnlockFileAsync(FilePath, ErrorCallback, {}, [this]() { TriggerUIRefresh(); }),
 			FilePath,
 			false
 		);
@@ -684,7 +688,7 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 		if (bForce)
 		{
 			UnlockOperations.emplace_back(
-				GitCommands->ForceUnlockFileAsync(FilePath, ErrorCallback),
+				GitCommands->ForceUnlockFileAsync(FilePath, ErrorCallback, {}, [this]() { TriggerUIRefresh(); }),
 				FilePath,
 				true
 			);
@@ -692,7 +696,7 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 		else
 		{
 			UnlockOperations.emplace_back(
-				GitCommands->UnlockFileAsync(FilePath, ErrorCallback),
+				GitCommands->UnlockFileAsync(FilePath, ErrorCallback, {}, [this]() { TriggerUIRefresh(); }),
 				FilePath,
 				false
 			);
@@ -718,9 +722,23 @@ void FGitLFSManager::CheckAsyncOperations()
 	if (ListLocksFuture.valid() &&
 		ListLocksFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
 	{
+		// Store current cursor position before refresh
+		int PreviousCursor = Table->GetCursor();
+		
 		CurrentLocks = ListLocksFuture.get();
 		Table->ClearSelections();
-		Table->SetCursor(0);
+		
+		// Restore cursor position, but clamp to valid range
+		if (!CurrentLocks.empty())
+		{
+			int MaxIndex = static_cast<int>(CurrentLocks.size()) - 1;
+			int RestoredCursor = std::min(PreviousCursor, MaxIndex);
+			Table->SetCursor(RestoredCursor);
+		}
+		else
+		{
+			Table->SetCursor(0);
+		}
 
 		LOG_SUCCESS("Found " + std::to_string(CurrentLocks.size()) + " locked file(s)", "System");
 

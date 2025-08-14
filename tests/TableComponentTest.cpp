@@ -352,17 +352,19 @@ TEST_F(TableComponentTest, ResetNavigationState_ClearsGSequence)
 // Test selection interactions with navigation
 TEST_F(TableComponentTest, Navigation_WithSelection_MaintainsSelection)
 {
-    // Select a row
+    // Select a row using visual mode
+    EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(ToggleCallCount, 1);
-    EXPECT_EQ(LastToggledIndex, 0);
+    EXPECT_FALSE(TableComponent->IsVisualMode()); // Should exit visual mode
     
     // Move cursor
     EXPECT_TRUE(SimulateKeyEvent(Event::Character('j')));
     EXPECT_EQ(TableComponent->GetCursor(), 1);
     
-    // Selection callback should not be called again
-    EXPECT_EQ(ToggleCallCount, 1);
+    // Selection should be maintained
+    const auto& Selected = TableComponent->GetSelectedIndices();
+    EXPECT_EQ(Selected.size(), 1);
+    EXPECT_TRUE(Selected.find(0) != Selected.end());
 }
 
 TEST_F(TableComponentTest, Navigation_InterruptsVisualMode)
@@ -437,22 +439,22 @@ TEST_F(TableComponentTest, Navigation_DataChanges_AdjustsCursor)
 
 // ===== SELECTION TESTS =====
 
-// Test single file selection toggle with Space key
-TEST_F(TableComponentTest, Selection_SpaceKey_TogglesSelection)
+// Test Space key behavior - should only work in visual mode
+TEST_F(TableComponentTest, Selection_SpaceKey_NormalMode_DoesNothing)
 {
     EXPECT_EQ(TableComponent->GetCursor(), 0);
     EXPECT_EQ(ToggleCallCount, 0);
     
-    // First space press should toggle selection
-    EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(ToggleCallCount, 1);
-    EXPECT_EQ(LastToggledIndex, 0);
+    // Space press in normal mode should not toggle selection
+    EXPECT_FALSE(SimulateKeyEvent(Event::Character(' ')));
+    EXPECT_EQ(ToggleCallCount, 0);
+    EXPECT_EQ(LastToggledIndex, -1);
     
-    // Move cursor and toggle again
+    // Move cursor and try again
     TableComponent->MoveCursor(1);
-    EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(ToggleCallCount, 2);
-    EXPECT_EQ(LastToggledIndex, 1);
+    EXPECT_FALSE(SimulateKeyEvent(Event::Character(' ')));
+    EXPECT_EQ(ToggleCallCount, 0);
+    EXPECT_EQ(LastToggledIndex, -1);
 }
 
 TEST_F(TableComponentTest, Selection_SpaceKey_EmptyTable_DoesNotCrash)
@@ -650,14 +652,21 @@ TEST_F(TableComponentTest, Selection_SelectRange_SingleIndex)
 // Test selection edge cases
 TEST_F(TableComponentTest, Selection_BoundaryConditions_HandlesGracefully)
 {
-    // Test selection at boundaries
+    // Test visual mode selection at boundaries
     TableComponent->SetCursor(0);
+    EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(LastToggledIndex, 0);
     
+    const auto& Selected = TableComponent->GetSelectedIndices();
+    EXPECT_TRUE(Selected.find(0) != Selected.end());
+    
+    // Test at last position
     TableComponent->SetCursor(TestLocks.size() - 1);
+    EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(LastToggledIndex, static_cast<int>(TestLocks.size() - 1));
+    
+    const auto& Selected2 = TableComponent->GetSelectedIndices();
+    EXPECT_TRUE(Selected2.find(static_cast<int>(TestLocks.size() - 1)) != Selected2.end());
 }
 
 TEST_F(TableComponentTest, Selection_VisualMode_WithNavigation_UpdatesRange)
@@ -753,17 +762,17 @@ TEST_F(TableComponentTest, Selection_VisualMode_WithGNavigation_UpdatesRange)
 // Test interaction between different selection modes
 TEST_F(TableComponentTest, Selection_MixedModes_WorkTogether)
 {
-    // Start with single selection
+    // Start with visual mode selection at position 0
+    EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(ToggleCallCount, 1);
     
-    // Move and use visual mode
+    // Move and use visual mode again for range
     TableComponent->SetCursor(2);
     EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     TableComponent->SetCursor(4);
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
     
-    // Should have selections from both modes
+    // Should have selections from both visual mode operations
     const auto& Selected = TableComponent->GetSelectedIndices();
     EXPECT_GE(Selected.size(), 3); // At least the visual range
 }
@@ -841,13 +850,9 @@ TEST_F(TableComponentTest, Selection_InteractsWithNavigationState)
     EXPECT_TRUE(SimulateKeyEvent(Event::Character('g')));
     EXPECT_TRUE(TableComponent->IsWaitingForSecondG());
     
-    // Selection operations should reset navigation state
-    EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_FALSE(TableComponent->IsWaitingForSecondG());
-    
-    // Start g sequence again
-    EXPECT_TRUE(SimulateKeyEvent(Event::Character('g')));
-    EXPECT_TRUE(TableComponent->IsWaitingForSecondG());
+    // Space in normal mode should not reset navigation state (since it does nothing)
+    EXPECT_FALSE(SimulateKeyEvent(Event::Character(' ')));
+    EXPECT_TRUE(TableComponent->IsWaitingForSecondG()); // Should still be waiting
     
     // Visual mode should reset navigation state
     EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
@@ -1671,16 +1676,23 @@ TEST_F(TableComponentTest, Search_WithSelection_WorksCorrectly)
     };
     CurrentSearchText = "user1";
     
-    // Test selection works with filtered results
+    // Test visual mode selection works with filtered results
+    EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(ToggleCallCount, 1);
-    EXPECT_EQ(LastToggledIndex, 0);
     
-    // Move and select another
+    // Should have selected the first item
+    const auto& Selected = TableComponent->GetSelectedIndices();
+    EXPECT_EQ(Selected.size(), 1);
+    EXPECT_TRUE(Selected.find(0) != Selected.end());
+    
+    // Move and select another with visual mode
     EXPECT_TRUE(SimulateKeyEvent(Event::Character('j')));
+    EXPECT_TRUE(SimulateKeyEvent(Event::Character('v')));
     EXPECT_TRUE(SimulateKeyEvent(Event::Character(' ')));
-    EXPECT_EQ(ToggleCallCount, 2);
-    EXPECT_EQ(LastToggledIndex, 1);
+    
+    // Should now have both items selected
+    const auto& Selected2 = TableComponent->GetSelectedIndices();
+    EXPECT_EQ(Selected2.size(), 2);
 }
 
 TEST_F(TableComponentTest, Search_WithVisualMode_WorksCorrectly)

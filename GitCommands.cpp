@@ -288,9 +288,10 @@ std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Con
 
 std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath, 
 	std::function<void(const std::string&)> ErrorCallback,
-	const FAsyncConfig& Config)
+	const FAsyncConfig& Config,
+	std::function<void()> CompletionCallback)
 {
-	return std::async(std::launch::async, [this, FilePath, ErrorCallback, Config]()
+	return std::async(std::launch::async, [this, FilePath, ErrorCallback, Config, CompletionCallback]()
 	{
 		ActiveOperations++;
 		LOG_INFO("Starting async unlock operation for: " + FilePath, "Git");
@@ -301,6 +302,13 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 			{
 				LOG_INFO("Async unlock operation cancelled for: " + FilePath, "Git");
 				ActiveOperations--;
+				
+				// Trigger completion callback even on cancellation
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return false;
 			}
 
@@ -313,6 +321,13 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 					ErrorCallback(ValidationError);
 				}
 				ActiveOperations--;
+				
+				// Trigger completion callback even on validation error
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return false;
 			}
 
@@ -322,6 +337,13 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 			{
 				LOG_INFO("Async unlock operation cancelled after execution for: " + FilePath, "Git");
 				ActiveOperations--;
+				
+				// Trigger completion callback even on cancellation
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return false;
 			}
 
@@ -356,6 +378,12 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 				}
 			}
 			
+			// Trigger completion callback
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return Result.bSuccess;
 		}
 		catch (const std::exception& e)
@@ -367,6 +395,13 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 			{
 				ErrorCallback(ErrorMsg);
 			}
+			
+			// Trigger completion callback even on exception
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return false;
 		}
 		catch (...)
@@ -378,6 +413,13 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 			{
 				ErrorCallback(ErrorMsg);
 			}
+			
+			// Trigger completion callback even on unknown exception
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return false;
 		}
 	});
@@ -385,9 +427,10 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 
 std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath, 
 	std::function<void(const std::string&)> ErrorCallback,
-	const FAsyncConfig& Config)
+	const FAsyncConfig& Config,
+	std::function<void()> CompletionCallback)
 {
-	return std::async(std::launch::async, [this, FilePath, ErrorCallback, Config]()
+	return std::async(std::launch::async, [this, FilePath, ErrorCallback, Config, CompletionCallback]()
 	{
 		ActiveOperations++;
 		LOG_INFO("Starting async force unlock operation for: " + FilePath, "Git");
@@ -398,6 +441,13 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 			{
 				LOG_INFO("Async force unlock operation cancelled for: " + FilePath, "Git");
 				ActiveOperations--;
+				
+				// Trigger completion callback even on cancellation
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return false;
 			}
 
@@ -410,6 +460,13 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 					ErrorCallback(ValidationError);
 				}
 				ActiveOperations--;
+				
+				// Trigger completion callback even on validation error
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return false;
 			}
 
@@ -419,6 +476,13 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 			{
 				LOG_INFO("Async force unlock operation cancelled after execution for: " + FilePath, "Git");
 				ActiveOperations--;
+				
+				// Trigger completion callback even on cancellation
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return false;
 			}
 
@@ -457,6 +521,12 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 				}
 			}
 			
+			// Trigger completion callback
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return Result.bSuccess;
 		}
 		catch (const std::exception& e)
@@ -468,6 +538,13 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 			{
 				ErrorCallback(ErrorMsg);
 			}
+			
+			// Trigger completion callback even on exception
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return false;
 		}
 		catch (...)
@@ -479,6 +556,13 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 			{
 				ErrorCallback(ErrorMsg);
 			}
+			
+			// Trigger completion callback even on unknown exception
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return false;
 		}
 	});

@@ -67,12 +67,14 @@ public:
 	/** Async version of UnlockFile with timeout and cancellation support */
 	std::future<bool> UnlockFileAsync(const std::string& FilePath, 
 		std::function<void(const std::string&)> ErrorCallback = nullptr,
-		const FAsyncConfig& Config = {});
+		const FAsyncConfig& Config = {},
+		std::function<void()> CompletionCallback = nullptr);
 
 	/** Async version of ForceUnlockFile with timeout and cancellation support */
 	std::future<bool> ForceUnlockFileAsync(const std::string& FilePath, 
 		std::function<void(const std::string&)> ErrorCallback = nullptr,
-		const FAsyncConfig& Config = {});
+		const FAsyncConfig& Config = {},
+		std::function<void()> CompletionCallback = nullptr);
 
 	/** Check if the current path is a valid Git repository */
 	bool IsValidGitRepo() const;

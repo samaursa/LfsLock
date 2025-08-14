@@ -187,6 +187,31 @@ TEST_F(VimLikeInterfaceTest, EscapeKeyInCommandMode)
     EXPECT_EQ(Manager->GetUIMode(), FGitLFSManager::EUIMode::Normal);
 }
 
+// Test Escape key clears committed search in normal mode
+TEST_F(VimLikeInterfaceTest, EscapeKeyClearsCommittedSearch)
+{
+    auto Table = Manager->GetTableComponent();
+    
+    // Set up a committed search (search text exists but not in search mode)
+    Manager->SetSearchText("test search");
+    EXPECT_FALSE(Manager->GetSearchText().empty());
+    EXPECT_EQ(Manager->GetUIMode(), FGitLFSManager::EUIMode::Normal);
+    
+    // Set cursor position to test that it's maintained
+    Table->SetCursor(2);
+    int OriginalCursor = Table->GetCursor();
+    
+    // Press Escape in normal mode
+    Event EscapeEvent = Event::Escape;
+    bool Handled = Component->OnEvent(EscapeEvent);
+    EXPECT_TRUE(Handled);
+    
+    // Search text should be cleared but cursor position maintained
+    EXPECT_TRUE(Manager->GetSearchText().empty());
+    EXPECT_EQ(Manager->GetUIMode(), FGitLFSManager::EUIMode::Normal);
+    EXPECT_EQ(Table->GetCursor(), OriginalCursor);
+}
+
 // Test vim-like unlock shortcuts
 TEST_F(VimLikeInterfaceTest, VimUnlockShortcuts)
 {

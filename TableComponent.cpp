@@ -1,6 +1,7 @@
 ﻿#include "TableComponent.h"
 #include <ftxui/component/component.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/component/screen_interactive.hpp>
 #include <algorithm>
 #include <map>
 #include <chrono>
@@ -72,13 +73,50 @@ Component FTableComponent::CreateComponent()
 		AllElements.push_back(CreateHeader());
 		AllElements.push_back(separator());
 
+		// Implement viewport-based scrolling
 		auto Rows = CreateRows();
-		for (auto& Row : Rows)
+		
+		// Calculate available height dynamically
+		// Terminal height minus: header (3 lines), log section (20 lines), 
+		// footer (1 line), separators (4 lines), borders (2 lines) = ~30 lines overhead
+		auto TerminalSize = Terminal::Size();
+		const int OverheadLines = 30; // Conservative estimate of UI overhead
+		const int MaxVisibleRows = std::max(10, TerminalSize.dimy - OverheadLines);
+		int ViewportStart = 0;
+		
+		if (!FilteredLocks.empty() && Cursor >= 0)
 		{
-			AllElements.push_back(Row);
+			// Keep cursor in the middle of the viewport when possible
+			ViewportStart = std::max(0, Cursor - MaxVisibleRows / 2);
+			
+			// Adjust if we're near the end
+			int MaxStart = std::max(0, static_cast<int>(FilteredLocks.size()) - MaxVisibleRows);
+			ViewportStart = std::min(ViewportStart, MaxStart);
 		}
-
-		return vbox(AllElements) | border;
+		
+		// Add visible rows to the display
+		int VisibleCount = 0;
+		for (int i = ViewportStart; i < static_cast<int>(Rows.size()) && VisibleCount < MaxVisibleRows; ++i)
+		{
+			AllElements.push_back(Rows[i]);
+			VisibleCount++;
+		}
+		
+		// Add scroll indicators if needed
+		Elements ScrollElements;
+		if (ViewportStart > 0)
+		{
+			ScrollElements.push_back(text("▲ More items above") | center | color(Color::GrayLight));
+		}
+		
+		ScrollElements.insert(ScrollElements.end(), AllElements.begin(), AllElements.end());
+		
+		if (ViewportStart + MaxVisibleRows < static_cast<int>(FilteredLocks.size()))
+		{
+			ScrollElements.push_back(text("▼ More items below") | center | color(Color::GrayLight));
+		}
+		
+		return vbox(ScrollElements) | border;
 	}) | CatchEvent([this](Event event) {
 		auto FilteredLocks = GetFilteredLocksCallback();
 		if (FilteredLocks.empty()) return false;

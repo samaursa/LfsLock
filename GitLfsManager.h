@@ -57,9 +57,12 @@ private:
 	FLockInfoArray CurrentLocks;
 	std::string SearchText;
 	std::string CommandText;
-	std::vector<std::string> LogLines;
 	bool bIsLoading;
 	EUIMode CurrentMode;
+	
+	/** Git LFS availability cache */
+	bool bLfsAvailabilityChecked;
+	bool bLfsAvailable;
 
 	/** Structure to track unlock operations */
 	struct FUnlockOperation
@@ -106,4 +109,7 @@ private:
 
 	/** Create main layout */
 	ftxui::Element CreateLayout();
+	
+	/** Create log display section */
+	ftxui::Element CreateLogSection();
 };

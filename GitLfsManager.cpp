@@ -1,4 +1,5 @@
 #include "GitLFSManager.h"
+#include "LoggingSystem.h"
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <filesystem>
@@ -9,6 +10,8 @@ using namespace ftxui;
 FGitLFSManager::FGitLFSManager(const std::string& InRepoPath)
 	: bIsLoading(false)
 	, CurrentMode(EUIMode::Normal)
+	, bLfsAvailabilityChecked(false)
+	, bLfsAvailable(false)
 {
 	// Use provided path or auto-detect repository path
 	std::string RepoPath = InRepoPath;
@@ -32,8 +35,12 @@ FGitLFSManager::FGitLFSManager(const std::string& InRepoPath)
 
 	Header = std::make_unique<FHeaderComponent>(RepoPath);
 
-	AddLogMessage("Git LFS Manager started");
-	AddLogMessage("Repository: " + RepoPath);
+	LOG_INFO("Git LFS Manager started", "System");
+	LOG_INFO("Repository: " + RepoPath, "System");
+	LOG_INFO("Press 'r' to refresh locks, 'q' to quit", "Help");
+	
+	// Perform initial refresh to populate the interface
+	RefreshLocks();
 }
 
 FGitLFSManager::~FGitLFSManager() = default;
@@ -66,8 +73,20 @@ Component FGitLFSManager::CreateComponent()
 		MainElements.push_back(Header->CreateElement(CurrentLocks.size(), Selected.size(), bIsLoading));
 		MainElements.push_back(separator());
 		
-		// Main table (full width) - make it scrollable
-		MainElements.push_back(TableComponent->Render() | flex | vscroll_indicator | yframe);
+		// Create fixed-height log section first
+		auto LogElement = CreateLogSection() | size(HEIGHT, EQUAL, 20);
+		
+		// Create table section with scrolling
+		auto TableElement = TableComponent->Render() | flex;
+		
+		// Main content area - structured to preserve log height
+		auto MainContentArea = vbox({
+			TableElement,  // Already has flex modifier
+			separator(),
+			LogElement  // No flex modifier - keeps fixed size
+		});
+		
+		MainElements.push_back(MainContentArea | flex);
 		
 		// Command line area
 		MainElements.push_back(separator());
@@ -92,7 +111,7 @@ Component FGitLFSManager::CreateComponent()
 		else
 		{
 			// Show status line with recent log message
-			std::string StatusMessage = LogLines.empty() ? "Ready" : LogLines.back();
+			std::string StatusMessage = GLoggingSystem->GetMostRecentMessage();
 			MainElements.push_back(text(StatusMessage) | color(Color::GrayLight));
 		}
 		
@@ -184,8 +203,100 @@ Component FGitLFSManager::CreateComponent()
 				return true;
 			}
 			
-			// Forward all other events (navigation, etc.) to the TableComponent
-			return TableComponent->OnEvent(event);
+			// Handle navigation keys
+			if (event == Event::Character('j') || event == Event::ArrowDown)
+			{
+				Table->MoveCursor(1);
+				return true;
+			}
+			if (event == Event::Character('k') || event == Event::ArrowUp)
+			{
+				Table->MoveCursor(-1);
+				return true;
+			}
+			if (event == Event::Character('g'))
+			{
+				static std::chrono::steady_clock::time_point LastGPressTime;
+				static bool bWaitingForSecondG = false;
+				
+				auto now = std::chrono::steady_clock::now();
+				if (bWaitingForSecondG)
+				{
+					// Check if second 'g' came within reasonable time (500ms)
+					if (std::chrono::duration_cast<std::chrono::milliseconds>(now - LastGPressTime).count() < 500)
+					{
+						Table->SetCursor(0); // Go to first row
+						bWaitingForSecondG = false;
+						return true;
+					}
+				}
+				// First 'g' or timeout - start waiting for second 'g'
+				bWaitingForSecondG = true;
+				LastGPressTime = now;
+				return true;
+			}
+			if (event == Event::Character('G'))
+			{
+				auto FilteredLocks = GetFilteredLocks();
+				if (!FilteredLocks.empty())
+				{
+					Table->SetCursor(static_cast<int>(FilteredLocks.size()) - 1); // Go to last row
+				}
+				return true;
+			}
+			if (event == Event::Character(' '))
+			{
+				Table->ToggleSelection();
+				return true;
+			}
+			if (event == Event::Character('v'))
+			{
+				Table->SetVisualMode(!Table->IsVisualMode());
+				return true;
+			}
+			if (event == Event::Character('V'))
+			{
+				Table->SelectAll();
+				return true;
+			}
+			if (event == Event::PageUp)
+			{
+				Table->MoveCursor(-10);
+				return true;
+			}
+			if (event == Event::PageDown)
+			{
+				Table->MoveCursor(10);
+				return true;
+			}
+			// Ctrl+Arrow keys for faster navigation
+			if (event == Event::ArrowUpCtrl)
+			{
+				Table->MoveCursor(-5);
+				return true;
+			}
+			if (event == Event::ArrowDownCtrl)
+			{
+				Table->MoveCursor(5);
+				return true;
+			}
+			if (event == Event::Home)
+			{
+				Table->SetCursor(0);
+				return true;
+			}
+			if (event == Event::End)
+			{
+				auto FilteredLocks = GetFilteredLocks();
+				if (!FilteredLocks.empty())
+				{
+					Table->SetCursor(static_cast<int>(FilteredLocks.size()) - 1);
+				}
+				return true;
+			}
+			
+			// If no specific handling, don't consume the event
+			return false;
 		}
 	});
 }
@@ -200,7 +311,11 @@ void FGitLFSManager::OnRefresh()
 {
 	if (bIsLoading) return;
 
-	AddLogMessage("Refreshing locks...");
+	LOG_INFO("User requested lock refresh", "UI");
+	
+	// Reset LFS availability cache on refresh in case Git LFS was installed
+	bLfsAvailabilityChecked = false;
+	
 	RefreshLocks();
 }
 
@@ -211,13 +326,13 @@ void FGitLFSManager::OnUnlockSelected()
 	
 	if (FilteredLocks.empty() || CursorPos < 0 || CursorPos >= static_cast<int>(FilteredLocks.size()))
 	{
-		AddLogMessage("Warning: No valid file at cursor position for unlock operation");
+		LOG_WARNING("No valid file at cursor position for unlock operation", "UI");
 		return;
 	}
 
 	if (bIsLoading)
 	{
-		AddLogMessage("Warning: Cannot unlock files while another operation is in progress");
+		LOG_WARNING("Cannot unlock files while another operation is in progress", "UI");
 		return;
 	}
 
@@ -240,13 +355,13 @@ void FGitLFSManager::OnForceUnlockSelected()
 	
 	if (FilteredLocks.empty() || CursorPos < 0 || CursorPos >= static_cast<int>(FilteredLocks.size()))
 	{
-		AddLogMessage("Warning: No valid file at cursor position for force unlock operation");
+		LOG_WARNING("No valid file at cursor position for force unlock operation", "UI");
 		return;
 	}
 
 	if (bIsLoading)
 	{
-		AddLogMessage("Warning: Cannot force unlock files while another operation is in progress");
+		LOG_WARNING("Cannot force unlock files while another operation is in progress", "UI");
 		return;
 	}
 
@@ -273,22 +388,21 @@ void FGitLFSManager::OnQuit()
 
 void FGitLFSManager::OnClearLog()
 {
-	LogLines.clear();
-	AddLogMessage("Log cleared");
+	GLoggingSystem->ClearLog();
 }
 
 void FGitLFSManager::EnterSearchMode()
 {
 	CurrentMode = EUIMode::Search;
 	SearchText.clear();
-	AddLogMessage("Search mode - type to search, Enter to apply, Esc to cancel");
+	LOG_INFO("Entered search mode", "UI");
 }
 
 void FGitLFSManager::EnterCommandMode()
 {
 	CurrentMode = EUIMode::Command;
 	CommandText.clear();
-	AddLogMessage("Command mode - type command, Enter to execute, Esc to cancel");
+	LOG_INFO("Entered command mode", "UI");
 }
 
 void FGitLFSManager::ExitCurrentMode()
@@ -296,12 +410,12 @@ void FGitLFSManager::ExitCurrentMode()
 	if (CurrentMode == EUIMode::Search)
 	{
 		SearchText.clear();
-		AddLogMessage("Search cancelled");
+		LOG_INFO("Search cancelled", "UI");
 	}
 	else if (CurrentMode == EUIMode::Command)
 	{
 		CommandText.clear();
-		AddLogMessage("Command cancelled");
+		LOG_INFO("Command cancelled", "UI");
 	}
 	
 	CurrentMode = EUIMode::Normal;
@@ -312,11 +426,11 @@ void FGitLFSManager::CommitSearch()
 	CurrentMode = EUIMode::Normal;
 	if (SearchText.empty())
 	{
-		AddLogMessage("Search cleared");
+		LOG_INFO("Search cleared", "UI");
 	}
 	else
 	{
-		AddLogMessage("Searching for: " + SearchText);
+		LOG_INFO("Searching for: " + SearchText, "UI");
 	}
 }
 
@@ -339,11 +453,11 @@ void FGitLFSManager::CommitCommand()
 	}
 	else if (CommandText.empty())
 	{
-		AddLogMessage("Empty command");
+		LOG_INFO("Empty command", "UI");
 	}
 	else
 	{
-		AddLogMessage("Unknown command: " + CommandText);
+		LOG_WARNING("Unknown command: " + CommandText, "UI");
 	}
 	
 	CommandText.clear();
@@ -357,7 +471,10 @@ FGitLFSManager::EUIMode FGitLFSManager::GetUIMode() const
 
 const std::vector<std::string>& FGitLFSManager::GetLogLines() const
 {
-	return LogLines;
+	// Return formatted log entries from the logging system
+	static std::vector<std::string> FormattedEntries;
+	FormattedEntries = GLoggingSystem->GetFormattedLogEntries();
+	return FormattedEntries;
 }
 
 const std::string& FGitLFSManager::GetSearchText() const
@@ -388,12 +505,16 @@ void FGitLFSManager::OnRowToggle(int Index)
 
 void FGitLFSManager::RefreshLocks()
 {
+	LOG_INFO("Checking repository validity", "System");
+	
 	if (!GitCommands->IsValidGitRepo())
 	{
-		AddErrorMessage("Not a valid Git repository: " + GitCommands->GetRepoPath());
+		LOG_ERROR("Not a valid Git repository: " + GitCommands->GetRepoPath(), "System");
+		LOG_INFO(GLoggingSystem->CreateGuidanceMessage("not_git_repo", GitCommands->GetRepoPath()), "Guidance");
 		return;
 	}
 
+	LOG_INFO("Repository is valid, starting lock refresh", "System");
 	bIsLoading = true;
 	ListLocksFuture = GitCommands->ListLocksAsync();
 }
@@ -405,7 +526,7 @@ void FGitLFSManager::UnlockCurrentFile(bool bForce)
 	
 	if (CursorPos < 0 || CursorPos >= static_cast<int>(FilteredLocks.size()))
 	{
-		AddErrorMessage("Invalid cursor position for unlock operation");
+		LOG_ERROR("Invalid cursor position for unlock operation", "UI");
 		return;
 	}
 
@@ -416,24 +537,38 @@ void FGitLFSManager::UnlockCurrentFile(bool bForce)
 	// Validate repository state before starting operations
 	if (!GitCommands->IsValidGitRepo())
 	{
-		AddErrorMessage("Cannot unlock file: Not a valid Git repository");
+		LOG_ERROR("Cannot unlock file: Not a valid Git repository", "System");
+		LOG_INFO(GLoggingSystem->CreateGuidanceMessage("not_git_repo"), "Guidance");
 		return;
 	}
 
-	if (!GitCommands->IsGitLfsAvailable())
+	// Check Git LFS availability with cached result to avoid repeated checks
+	if (!bLfsAvailabilityChecked)
 	{
-		AddErrorMessage("Cannot unlock file: Git LFS is not available");
+		bLfsAvailable = GitCommands->IsGitLfsAvailable();
+		bLfsAvailabilityChecked = true;
+		
+		if (!bLfsAvailable)
+		{
+			LOG_ERROR("Git LFS is not available on this system", "System");
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("git_lfs_not_found"), "Guidance");
+		}
+	}
+	
+	if (!bLfsAvailable)
+	{
+		LOG_ERROR("Cannot unlock file: Git LFS is not available", "System");
 		return;
 	}
 
-	AddLogMessage(Operation + " file: " + FilePath);
+	LOG_INFO(Operation + " file: " + FilePath, "Operation");
 
 	bIsLoading = true;
 
 	// Create error callback that includes file path for better error reporting
 	auto ErrorCallback = [this, FilePath, bForce](const std::string& Error) {
 		std::string Operation = bForce ? "Force unlock" : "Unlock";
-		AddErrorMessage(Operation + " failed for '" + FilePath + "': " + Error);
+		LOG_ERROR(Operation + " failed for '" + FilePath + "'", "Operation", Error);
 	};
 
 	if (bForce)
@@ -459,7 +594,7 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 	// This method is used for visual mode - unlock the visual range
 	if (!Table->IsVisualMode())
 	{
-		AddLogMessage("Error: UnlockFiles called but not in visual mode");
+		LOG_ERROR("UnlockFiles called but not in visual mode", "UI");
 		return;
 	}
 
@@ -475,7 +610,7 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 
 	if (VisualStart < 0 || VisualEnd >= static_cast<int>(FilteredLocks.size()))
 	{
-		AddErrorMessage("Invalid visual selection range for unlock operation");
+		LOG_ERROR("Invalid visual selection range for unlock operation", "UI");
 		return;
 	}
 
@@ -485,17 +620,31 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 	// Validate repository state before starting operations
 	if (!GitCommands->IsValidGitRepo())
 	{
-		AddErrorMessage("Cannot unlock files: Not a valid Git repository");
+		LOG_ERROR("Cannot unlock files: Not a valid Git repository", "System");
+		LOG_INFO(GLoggingSystem->CreateGuidanceMessage("not_git_repo"), "Guidance");
 		return;
 	}
 
-	if (!GitCommands->IsGitLfsAvailable())
+	// Check Git LFS availability with cached result to avoid repeated checks
+	if (!bLfsAvailabilityChecked)
 	{
-		AddErrorMessage("Cannot unlock files: Git LFS is not available");
+		bLfsAvailable = GitCommands->IsGitLfsAvailable();
+		bLfsAvailabilityChecked = true;
+		
+		if (!bLfsAvailable)
+		{
+			LOG_ERROR("Git LFS is not available on this system", "System");
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("git_lfs_not_found"), "Guidance");
+		}
+	}
+	
+	if (!bLfsAvailable)
+	{
+		LOG_ERROR("Cannot unlock files: Git LFS is not available", "System");
 		return;
 	}
 
-	AddLogMessage(Operation + " " + std::to_string(FileCount) + " file(s) in visual selection...");
+	LOG_INFO(Operation + " " + std::to_string(FileCount) + " file(s) in visual selection", "Operation");
 
 	bIsLoading = true;
 
@@ -505,12 +654,12 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 		const auto& Lock = FilteredLocks[Index];
 		std::string FilePath = Lock.GetFullPath();
 
-		AddLogMessage("  - " + FilePath);
+		LOG_INFO("  - " + FilePath, "Operation");
 
 		// Create error callback that includes file path for better error reporting
 		auto ErrorCallback = [this, FilePath, bForce](const std::string& Error) {
 			std::string Operation = bForce ? "Force unlock" : "Unlock";
-			AddErrorMessage(Operation + " failed for '" + FilePath + "': " + Error);
+			LOG_ERROR(Operation + " failed for '" + FilePath + "'", "Operation", Error);
 		};
 
 		if (bForce)
@@ -534,16 +683,14 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 
 void FGitLFSManager::AddLogMessage(const std::string& Message)
 {
-	LogLines.push_back(Message);
-	if (LogLines.size() > 50) // Limit log size
-	{
-		LogLines.erase(LogLines.begin());
-	}
+	// Delegate to the logging system
+	LOG_INFO(Message, "Legacy");
 }
 
 void FGitLFSManager::AddErrorMessage(const std::string& Message)
 {
-	AddLogMessage("Error: " + Message);
+	// Delegate to the logging system
+	LOG_ERROR(Message, "Legacy");
 }
 
 void FGitLFSManager::CheckAsyncOperations()
@@ -556,7 +703,7 @@ void FGitLFSManager::CheckAsyncOperations()
 		Table->ClearSelections();
 		Table->SetCursor(0);
 
-		AddLogMessage("Found " + std::to_string(CurrentLocks.size()) + " locked file(s)");
+		LOG_SUCCESS("Found " + std::to_string(CurrentLocks.size()) + " locked file(s)", "System");
 
 		bIsLoading = false;
 	}
@@ -576,14 +723,9 @@ void FGitLFSManager::CheckAsyncOperations()
 			{
 				SuccessfulOperations++;
 				std::string Operation = It->bForceUnlock ? "Force unlocked" : "Unlocked";
-				AddLogMessage(Operation + " successfully: " + It->FilePath);
+				LOG_SUCCESS(Operation + " successfully: " + It->FilePath, "Operation");
 			}
-			else
-			{
-				// Error was already logged by the error callback
-				std::string Operation = It->bForceUnlock ? "Force unlock" : "Unlock";
-				AddLogMessage(Operation + " failed: " + It->FilePath);
-			}
+			// Note: Error details were already logged by the error callback with full details
 			
 			It = UnlockOperations.erase(It);
 		}
@@ -596,8 +738,8 @@ void FGitLFSManager::CheckAsyncOperations()
 	// Log completion summary if operations completed
 	if (CompletedOperations > 0)
 	{
-		AddLogMessage("Completed " + std::to_string(CompletedOperations) + " unlock operation(s), " + 
-			std::to_string(SuccessfulOperations) + " successful");
+		LOG_INFO("Completed " + std::to_string(CompletedOperations) + " unlock operation(s), " + 
+			std::to_string(SuccessfulOperations) + " successful", "Operation");
 	}
 
 	// If all unlock operations are complete, refresh locks
@@ -668,4 +810,56 @@ Element FGitLFSManager::CreateLayout()
 		separator(),
 		FFooterComponent::CreateElement(Table->IsVisualMode())
 	});
+}
+
+Element FGitLFSManager::CreateLogSection()
+{
+	// Get recent log entries (more entries for the larger log panel)
+	auto RecentEntries = GLoggingSystem->GetRecentEntries(15);
+	
+	Elements LogElements;
+	LogElements.push_back(text("Recent Activity") | bold | color(Color::Cyan) | center);
+	LogElements.push_back(separator());
+	
+	if (RecentEntries.empty())
+	{
+		LogElements.push_back(text("No recent activity") | color(Color::GrayLight) | center);
+	}
+	else
+	{
+		for (const auto& Entry : RecentEntries)
+		{
+			// Format: [HH:MM:SS] [LEVEL] Message
+			std::string FormattedTime = Entry.GetFormattedTimestamp();
+			std::string LevelStr = Entry.GetLevelString();
+			
+			// Choose color based on log level
+			Color LogColor = Color::White;
+			switch (Entry.Level)
+			{
+				case ELogLevel::Error:
+					LogColor = Color::Red;
+					break;
+				case ELogLevel::Warning:
+					LogColor = Color::Yellow;
+					break;
+				case ELogLevel::Success:
+					LogColor = Color::Green;
+					break;
+				case ELogLevel::Info:
+					LogColor = Color::Cyan;
+					break;
+				case ELogLevel::Debug:
+					LogColor = Color::GrayLight;
+					break;
+			}
+			
+			// Create compact single-line log entries
+			std::string LogLine = "[" + FormattedTime + "] [" + LevelStr + "] " + Entry.Message;
+			LogElements.push_back(text(LogLine) | color(LogColor));
+		}
+	}
+	
+	// Create a bordered log section that fills available space
+	return vbox(LogElements) | border | vscroll_indicator | yframe;
 }

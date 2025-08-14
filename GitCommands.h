@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LockData.h"
+#include "LoggingSystem.h"
 #include <string>
 #include <future>
 #include <functional>

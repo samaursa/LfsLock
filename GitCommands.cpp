@@ -1,4 +1,5 @@
 #include "GitCommands.h"
+#include "LoggingSystem.h"
 #include <cstdlib>
 #include <sstream>
 #include <filesystem>
@@ -62,30 +63,118 @@ FLockInfoArray FGitCommands::ListLocks()
 
 FGitCommandResult FGitCommands::ListLocksDetailed()
 {
-	return ExecuteGitCommandDetailed({"lfs", "locks"});
+	LOG_INFO("Listing Git LFS locks", "Git");
+	FGitCommandResult Result = ExecuteGitCommandDetailed({"lfs", "locks"});
+	
+	if (Result.bSuccess)
+	{
+		LOG_SUCCESS("Successfully retrieved lock list", "Git");
+		GLoggingSystem->LogGitCommand("git lfs locks", true, Result.ExecutionTime, Result.Output);
+	}
+	else
+	{
+		LOG_ERROR("Failed to list locks", "Git", Result.ErrorMessage);
+		GLoggingSystem->LogGitCommand("git lfs locks", false, Result.ExecutionTime, "", Result.ErrorMessage);
+		
+		// Provide user guidance based on error type
+		if (Result.ErrorMessage.find("not a git repository") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("not_git_repo"), "Guidance");
+		}
+		else if (Result.ErrorMessage.find("git-lfs") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("git_lfs_not_found"), "Guidance");
+		}
+	}
+	
+	return Result;
 }
 
 bool FGitCommands::UnlockFile(const std::string& FilePath, std::string& OutErrorMessage)
 {
+	LOG_INFO("Unlocking file: " + FilePath, "Git");
+	
 	if (!ValidateFilePath(FilePath, OutErrorMessage))
 	{
+		LOG_ERROR("File validation failed for unlock", "Git", OutErrorMessage);
 		return false;
 	}
 
 	FGitCommandResult Result = ExecuteGitCommandDetailed({"lfs", "unlock", FilePath});
 	OutErrorMessage = Result.ErrorMessage;
+	
+	GLoggingSystem->LogGitCommand("git lfs unlock " + FilePath, Result.bSuccess, Result.ExecutionTime, 
+		Result.Output, Result.ErrorMessage);
+	
+	if (Result.bSuccess)
+	{
+		LOG_SUCCESS("Successfully unlocked file: " + FilePath, "Git");
+		GLoggingSystem->LogOperationResult("Unlock " + FilePath, true);
+	}
+	else
+	{
+		LOG_ERROR("Failed to unlock file: " + FilePath, "Git", Result.ErrorMessage);
+		GLoggingSystem->LogOperationResult("Unlock " + FilePath, false, Result.ErrorMessage);
+		
+		// Provide user guidance based on error type
+		if (Result.ErrorMessage.find("permission denied") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("permission_denied", FilePath), "Guidance");
+		}
+		else if (Result.ErrorMessage.find("not locked") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("lock_not_owned", FilePath), "Guidance");
+		}
+		else if (Result.ErrorMessage.find("timeout") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("timeout", FilePath), "Guidance");
+		}
+	}
+	
 	return Result.bSuccess;
 }
 
 bool FGitCommands::ForceUnlockFile(const std::string& FilePath, std::string& OutErrorMessage)
 {
+	LOG_INFO("Force unlocking file: " + FilePath, "Git");
+	
 	if (!ValidateFilePath(FilePath, OutErrorMessage))
 	{
+		LOG_ERROR("File validation failed for force unlock", "Git", OutErrorMessage);
 		return false;
 	}
 
 	FGitCommandResult Result = ExecuteGitCommandDetailed({"lfs", "unlock", "--force", FilePath});
 	OutErrorMessage = Result.ErrorMessage;
+	
+	GLoggingSystem->LogGitCommand("git lfs unlock --force " + FilePath, Result.bSuccess, Result.ExecutionTime, 
+		Result.Output, Result.ErrorMessage);
+	
+	if (Result.bSuccess)
+	{
+		LOG_SUCCESS("Successfully force unlocked file: " + FilePath, "Git");
+		GLoggingSystem->LogOperationResult("Force unlock " + FilePath, true);
+	}
+	else
+	{
+		LOG_ERROR("Failed to force unlock file: " + FilePath, "Git", Result.ErrorMessage);
+		GLoggingSystem->LogOperationResult("Force unlock " + FilePath, false, Result.ErrorMessage);
+		
+		// Provide user guidance based on error type
+		if (Result.ErrorMessage.find("permission denied") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("permission_denied", FilePath), "Guidance");
+		}
+		else if (Result.ErrorMessage.find("network") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("network_error", FilePath), "Guidance");
+		}
+		else if (Result.ErrorMessage.find("timeout") != std::string::npos)
+		{
+			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("timeout", FilePath), "Guidance");
+		}
+	}
+	
 	return Result.bSuccess;
 }
 
@@ -94,11 +183,13 @@ std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Con
 	return std::async(std::launch::async, [this, Config]()
 	{
 		ActiveOperations++;
+		LOG_INFO("Starting async lock list operation", "Git");
 		
 		try
 		{
 			if (CancellationToken->load())
 			{
+				LOG_INFO("Lock list operation cancelled", "Git");
 				ActiveOperations--;
 				return FLockInfoArray{};
 			}
@@ -107,22 +198,47 @@ std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Con
 			
 			if (CancellationToken->load())
 			{
+				LOG_INFO("Lock list operation cancelled after execution", "Git");
 				ActiveOperations--;
 				return FLockInfoArray{};
 			}
 
 			ActiveOperations--;
 			
+			GLoggingSystem->LogGitCommand("git lfs locks (async)", Result.bSuccess, Result.ExecutionTime, 
+				Result.Output, Result.ErrorMessage);
+			
 			if (!Result.bSuccess)
 			{
+				LOG_ERROR("Async lock list failed", "Git", Result.ErrorMessage);
+				
+				// Provide guidance for common async operation errors
+				if (Result.ErrorMessage.find("timeout") != std::string::npos)
+				{
+					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("timeout"), "Guidance");
+				}
+				else if (Result.ErrorMessage.find("network") != std::string::npos)
+				{
+					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("network_error"), "Guidance");
+				}
+				
 				return FLockInfoArray{};
 			}
 
-			return ParseLocksOutput(Result.Output);
+			FLockInfoArray Locks = ParseLocksOutput(Result.Output);
+			LOG_SUCCESS("Async lock list completed, found " + std::to_string(Locks.size()) + " locks", "Git");
+			return Locks;
+		}
+		catch (const std::exception& e)
+		{
+			ActiveOperations--;
+			LOG_ERROR("Exception in async lock list operation", "Git", e.what());
+			return FLockInfoArray{};
 		}
 		catch (...)
 		{
 			ActiveOperations--;
+			LOG_ERROR("Unknown exception in async lock list operation", "Git");
 			return FLockInfoArray{};
 		}
 	});
@@ -135,11 +251,13 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 	return std::async(std::launch::async, [this, FilePath, ErrorCallback, Config]()
 	{
 		ActiveOperations++;
+		LOG_INFO("Starting async unlock operation for: " + FilePath, "Git");
 		
 		try
 		{
 			if (CancellationToken->load())
 			{
+				LOG_INFO("Async unlock operation cancelled for: " + FilePath, "Git");
 				ActiveOperations--;
 				return false;
 			}
@@ -147,6 +265,7 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 			std::string ValidationError;
 			if (!ValidateFilePath(FilePath, ValidationError))
 			{
+				LOG_ERROR("File validation failed in async unlock", "Git", ValidationError);
 				if (ErrorCallback)
 				{
 					ErrorCallback(ValidationError);
@@ -159,25 +278,63 @@ std::future<bool> FGitCommands::UnlockFileAsync(const std::string& FilePath,
 			
 			if (CancellationToken->load())
 			{
+				LOG_INFO("Async unlock operation cancelled after execution for: " + FilePath, "Git");
 				ActiveOperations--;
 				return false;
 			}
 
 			ActiveOperations--;
 
-			if (!Result.bSuccess && ErrorCallback)
+			GLoggingSystem->LogGitCommand("git lfs unlock " + FilePath + " (async)", Result.bSuccess, 
+				Result.ExecutionTime, Result.Output, Result.ErrorMessage);
+			
+			if (Result.bSuccess)
 			{
-				ErrorCallback(Result.ErrorMessage);
+				LOG_SUCCESS("Async unlock completed successfully for: " + FilePath, "Git");
+				GLoggingSystem->LogOperationResult("Async unlock " + FilePath, true);
+			}
+			else
+			{
+				LOG_ERROR("Async unlock failed for: " + FilePath, "Git", Result.ErrorMessage);
+				GLoggingSystem->LogOperationResult("Async unlock " + FilePath, false, Result.ErrorMessage);
+				
+				if (ErrorCallback)
+				{
+					ErrorCallback(Result.ErrorMessage);
+				}
+				
+				// Provide user guidance
+				if (Result.ErrorMessage.find("permission denied") != std::string::npos)
+				{
+					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("permission_denied", FilePath), "Guidance");
+				}
+				else if (Result.ErrorMessage.find("timeout") != std::string::npos)
+				{
+					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("timeout", FilePath), "Guidance");
+				}
 			}
 			
 			return Result.bSuccess;
 		}
+		catch (const std::exception& e)
+		{
+			ActiveOperations--;
+			std::string ErrorMsg = "Exception in async unlock operation: " + std::string(e.what());
+			LOG_ERROR(ErrorMsg, "Git");
+			if (ErrorCallback)
+			{
+				ErrorCallback(ErrorMsg);
+			}
+			return false;
+		}
 		catch (...)
 		{
 			ActiveOperations--;
+			std::string ErrorMsg = "Unknown exception in async unlock operation";
+			LOG_ERROR(ErrorMsg, "Git");
 			if (ErrorCallback)
 			{
-				ErrorCallback("Unexpected error during unlock operation");
+				ErrorCallback(ErrorMsg);
 			}
 			return false;
 		}
@@ -191,11 +348,13 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 	return std::async(std::launch::async, [this, FilePath, ErrorCallback, Config]()
 	{
 		ActiveOperations++;
+		LOG_INFO("Starting async force unlock operation for: " + FilePath, "Git");
 		
 		try
 		{
 			if (CancellationToken->load())
 			{
+				LOG_INFO("Async force unlock operation cancelled for: " + FilePath, "Git");
 				ActiveOperations--;
 				return false;
 			}
@@ -203,6 +362,7 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 			std::string ValidationError;
 			if (!ValidateFilePath(FilePath, ValidationError))
 			{
+				LOG_ERROR("File validation failed in async force unlock", "Git", ValidationError);
 				if (ErrorCallback)
 				{
 					ErrorCallback(ValidationError);
@@ -215,25 +375,67 @@ std::future<bool> FGitCommands::ForceUnlockFileAsync(const std::string& FilePath
 			
 			if (CancellationToken->load())
 			{
+				LOG_INFO("Async force unlock operation cancelled after execution for: " + FilePath, "Git");
 				ActiveOperations--;
 				return false;
 			}
 
 			ActiveOperations--;
 
-			if (!Result.bSuccess && ErrorCallback)
+			GLoggingSystem->LogGitCommand("git lfs unlock --force " + FilePath + " (async)", Result.bSuccess, 
+				Result.ExecutionTime, Result.Output, Result.ErrorMessage);
+			
+			if (Result.bSuccess)
 			{
-				ErrorCallback(Result.ErrorMessage);
+				LOG_SUCCESS("Async force unlock completed successfully for: " + FilePath, "Git");
+				GLoggingSystem->LogOperationResult("Async force unlock " + FilePath, true);
+			}
+			else
+			{
+				LOG_ERROR("Async force unlock failed for: " + FilePath, "Git", Result.ErrorMessage);
+				GLoggingSystem->LogOperationResult("Async force unlock " + FilePath, false, Result.ErrorMessage);
+				
+				if (ErrorCallback)
+				{
+					ErrorCallback(Result.ErrorMessage);
+				}
+				
+				// Provide user guidance
+				if (Result.ErrorMessage.find("permission denied") != std::string::npos)
+				{
+					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("permission_denied", FilePath), "Guidance");
+				}
+				else if (Result.ErrorMessage.find("network") != std::string::npos)
+				{
+					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("network_error", FilePath), "Guidance");
+				}
+				else if (Result.ErrorMessage.find("timeout") != std::string::npos)
+				{
+					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("timeout", FilePath), "Guidance");
+				}
 			}
 			
 			return Result.bSuccess;
 		}
+		catch (const std::exception& e)
+		{
+			ActiveOperations--;
+			std::string ErrorMsg = "Exception in async force unlock operation: " + std::string(e.what());
+			LOG_ERROR(ErrorMsg, "Git");
+			if (ErrorCallback)
+			{
+				ErrorCallback(ErrorMsg);
+			}
+			return false;
+		}
 		catch (...)
 		{
 			ActiveOperations--;
+			std::string ErrorMsg = "Unknown exception in async force unlock operation";
+			LOG_ERROR(ErrorMsg, "Git");
 			if (ErrorCallback)
 			{
-				ErrorCallback("Unexpected error during force unlock operation");
+				ErrorCallback(ErrorMsg);
 			}
 			return false;
 		}
@@ -263,7 +465,15 @@ bool FGitCommands::IsGitLfsAvailable() const
 		return false;
 	}
 
-	FGitCommandResult Result = ExecuteGitCommandDetailed({"lfs", "version"});
+	// Use a shorter timeout for availability checks to avoid hanging
+	FGitCommandResult Result = ExecuteGitCommandDetailed({"lfs", "version"}, std::chrono::milliseconds(5000));
+	
+	// Log detailed information for debugging intermittent issues
+	if (!Result.bSuccess)
+	{
+		LOG_DEBUG("Git LFS availability check failed: " + Result.ErrorMessage, "Git");
+	}
+	
 	return Result.bSuccess;
 }
 

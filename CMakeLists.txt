@@ -28,6 +28,7 @@ set(SOURCES
     TableComponent.cpp
     HeaderComponent.cpp
     FooterComponent.cpp
+    LoggingSystem.cpp
 )
 
 # Header files
@@ -38,6 +39,7 @@ set(HEADERS
     TableComponent.h
     HeaderComponent.h
     FooterComponent.h
+    LoggingSystem.h
 )
 
 # Create executable
@@ -92,6 +94,7 @@ if(BUILD_TESTS)
         GitLFSManager.cpp
         HeaderComponent.cpp
         FooterComponent.cpp
+        LoggingSystem.cpp
         # Add other source files as needed, but exclude main.cpp
     )
     
@@ -103,6 +106,7 @@ if(BUILD_TESTS)
         tests/GlobalShortcutsTest.cpp
         tests/VimNavigationEnhancementsTest.cpp
         tests/CursorBasedUnlockTest.cpp
+        tests/LoggingSystemTest.cpp
         ${TEST_SOURCES}
     )
     

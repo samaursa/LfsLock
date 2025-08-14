@@ -107,6 +107,8 @@ if(BUILD_TESTS)
         tests/VimNavigationEnhancementsTest.cpp
         tests/CursorBasedUnlockTest.cpp
         tests/LoggingSystemTest.cpp
+        tests/EnhancedErrorReportingTest.cpp
+        tests/ForceUnlockSuccessDetectionTest.cpp
         ${TEST_SOURCES}
     )
     

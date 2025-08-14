@@ -19,6 +19,7 @@ struct FGitCommandResult
 	std::string ErrorMessage;
 	int ExitCode = -1;
 	std::chrono::milliseconds ExecutionTime{0};
+	std::string DetailedDiagnostics; // Additional diagnostic information
 };
 
 /**
@@ -100,19 +101,6 @@ public:
 	/** Get the number of active async operations */
 	size_t GetActiveOperationCount() const;
 
-private:
-	/** Repository root path */
-	std::string RepoPath;
-
-	/** Cancellation token for async operations */
-	std::shared_ptr<std::atomic<bool>> CancellationToken;
-
-	/** Counter for active operations */
-	mutable std::atomic<size_t> ActiveOperations{0};
-
-	/** Execute git command and return output (legacy method) */
-	bool ExecuteGitCommand(const std::vector<std::string>& Args, std::string& OutResult, std::string& OutError) const;
-
 protected:
 	/** Execute git command with comprehensive error handling and timeout */
 	FGitCommandResult ExecuteGitCommandDetailed(const std::vector<std::string>& Args, 
@@ -137,4 +125,26 @@ protected:
 
 	/** Get Git LFS version information */
 	std::string GetGitLfsVersion() const;
+
+private:
+	/** Repository root path */
+	std::string RepoPath;
+
+	/** Cancellation token for async operations */
+	std::shared_ptr<std::atomic<bool>> CancellationToken;
+
+	/** Counter for active operations */
+	mutable std::atomic<size_t> ActiveOperations{0};
+
+	/** Execute git command and return output (legacy method) */
+	bool ExecuteGitCommand(const std::vector<std::string>& Args, std::string& OutResult, std::string& OutError) const;
+
+public:
+	/** Enhanced error analysis methods - public for testing */
+	std::string CreateDetailedErrorMessage(const std::string& Operation, const std::string& FilePath, const FGitCommandResult& Result) const;
+	std::string AnalyzeUnlockError(const FGitCommandResult& Result, const std::string& FilePath, bool bForceUnlock) const;
+	std::string GetLockOwnerInfo(const std::string& FilePath) const;
+	
+	/** Special handling for Git LFS force unlock success detection */
+	void HandleGitLfsForceUnlockResult(FGitCommandResult& Result) const;
 };

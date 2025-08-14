@@ -527,7 +527,7 @@ void FGitLFSManager::RefreshLocks()
 	if (!GitCommands->IsValidGitRepo())
 	{
 		LOG_ERROR("Not a valid Git repository: " + GitCommands->GetRepoPath(), "System");
-		LOG_INFO(GLoggingSystem->CreateGuidanceMessage("not_git_repo", GitCommands->GetRepoPath()), "Guidance");
+		LOG_WARNING(GLoggingSystem->CreateGuidanceMessage("not_git_repo", GitCommands->GetRepoPath()), "Guidance");
 		return;
 	}
 
@@ -561,7 +561,7 @@ void FGitLFSManager::UnlockCurrentFile(bool bForce)
 	if (!GitCommands->IsValidGitRepo())
 	{
 		LOG_ERROR("Cannot unlock file: Not a valid Git repository", "System");
-		LOG_INFO(GLoggingSystem->CreateGuidanceMessage("not_git_repo"), "Guidance");
+		LOG_WARNING(GLoggingSystem->CreateGuidanceMessage("not_git_repo"), "Guidance");
 		return;
 	}
 
@@ -574,7 +574,7 @@ void FGitLFSManager::UnlockCurrentFile(bool bForce)
 		if (!bLfsAvailable)
 		{
 			LOG_ERROR("Git LFS is not available on this system", "System");
-			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("git_lfs_not_found"), "Guidance");
+			LOG_WARNING(GLoggingSystem->CreateGuidanceMessage("git_lfs_not_found"), "Guidance");
 		}
 	}
 
@@ -644,7 +644,7 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 	if (!GitCommands->IsValidGitRepo())
 	{
 		LOG_ERROR("Cannot unlock files: Not a valid Git repository", "System");
-		LOG_INFO(GLoggingSystem->CreateGuidanceMessage("not_git_repo"), "Guidance");
+		LOG_WARNING(GLoggingSystem->CreateGuidanceMessage("not_git_repo"), "Guidance");
 		return;
 	}
 
@@ -657,7 +657,7 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 		if (!bLfsAvailable)
 		{
 			LOG_ERROR("Git LFS is not available on this system", "System");
-			LOG_INFO(GLoggingSystem->CreateGuidanceMessage("git_lfs_not_found"), "Guidance");
+			LOG_WARNING(GLoggingSystem->CreateGuidanceMessage("git_lfs_not_found"), "Guidance");
 		}
 	}
 

@@ -178,9 +178,10 @@ bool FGitCommands::ForceUnlockFile(const std::string& FilePath, std::string& Out
 	return Result.bSuccess;
 }
 
-std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Config)
+std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Config, 
+	std::function<void()> CompletionCallback)
 {
-	return std::async(std::launch::async, [this, Config]()
+	return std::async(std::launch::async, [this, Config, CompletionCallback]()
 	{
 		ActiveOperations++;
 		LOG_INFO("Starting async lock list operation", "Git");
@@ -191,6 +192,13 @@ std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Con
 			{
 				LOG_INFO("Lock list operation cancelled", "Git");
 				ActiveOperations--;
+				
+				// Trigger completion callback even on cancellation
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return FLockInfoArray{};
 			}
 
@@ -200,6 +208,13 @@ std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Con
 			{
 				LOG_INFO("Lock list operation cancelled after execution", "Git");
 				ActiveOperations--;
+				
+				// Trigger completion callback even on cancellation
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return FLockInfoArray{};
 			}
 
@@ -222,23 +237,50 @@ std::future<FLockInfoArray> FGitCommands::ListLocksAsync(const FAsyncConfig& Con
 					LOG_INFO(GLoggingSystem->CreateGuidanceMessage("network_error"), "Guidance");
 				}
 				
+				// Trigger completion callback even on error
+				if (CompletionCallback)
+				{
+					CompletionCallback();
+				}
+				
 				return FLockInfoArray{};
 			}
 
 			FLockInfoArray Locks = ParseLocksOutput(Result.Output);
 			LOG_SUCCESS("Async lock list completed, found " + std::to_string(Locks.size()) + " locks", "Git");
+			
+			// Trigger completion callback
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return Locks;
 		}
 		catch (const std::exception& e)
 		{
 			ActiveOperations--;
 			LOG_ERROR("Exception in async lock list operation", "Git", e.what());
+			
+			// Trigger completion callback even on exception
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return FLockInfoArray{};
 		}
 		catch (...)
 		{
 			ActiveOperations--;
 			LOG_ERROR("Unknown exception in async lock list operation", "Git");
+			
+			// Trigger completion callback even on unknown exception
+			if (CompletionCallback)
+			{
+				CompletionCallback();
+			}
+			
 			return FLockInfoArray{};
 		}
 	});

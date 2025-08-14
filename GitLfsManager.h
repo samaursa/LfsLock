@@ -6,6 +6,7 @@
 #include "HeaderComponent.h"
 #include "FooterComponent.h"
 #include <ftxui/component/component.hpp>
+#include <ftxui/component/screen_interactive.hpp>
 #include <memory>
 #include <set>
 #include <future>
@@ -81,6 +82,9 @@ private:
 
 	/** Main UI component */
 	ftxui::Component MainComponent;
+	
+	/** Screen reference for triggering UI refreshes */
+	ftxui::ScreenInteractive* Screen;
 
 	/** UI event handlers */
 	void OnRefresh();
@@ -106,6 +110,9 @@ private:
 	void AddErrorMessage(const std::string& Message);
 	void CheckAsyncOperations();
 	FLockInfoArray GetFilteredLocks();
+	
+	/** Callback to trigger UI refresh when async operations complete */
+	void TriggerUIRefresh();
 
 	/** Create main layout */
 	ftxui::Element CreateLayout();

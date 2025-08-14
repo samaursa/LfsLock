@@ -12,6 +12,7 @@ FGitLFSManager::FGitLFSManager(const std::string& InRepoPath)
 	, CurrentMode(EUIMode::Normal)
 	, bLfsAvailabilityChecked(false)
 	, bLfsAvailable(false)
+	, Screen(nullptr)
 {
 	// Use provided path or auto-detect repository path
 	std::string RepoPath = InRepoPath;
@@ -314,8 +315,9 @@ Component FGitLFSManager::CreateComponent()
 
 void FGitLFSManager::Run()
 {
-	auto Screen = ScreenInteractive::Fullscreen();
-	Screen.Loop(CreateComponent());
+	auto ScreenInstance = ScreenInteractive::Fullscreen();
+	Screen = &ScreenInstance;
+	ScreenInstance.Loop(CreateComponent());
 }
 
 void FGitLFSManager::OnRefresh()
@@ -527,7 +529,13 @@ void FGitLFSManager::RefreshLocks()
 
 	LOG_INFO("Repository is valid, starting lock refresh", "System");
 	bIsLoading = true;
-	ListLocksFuture = GitCommands->ListLocksAsync();
+	
+	// Create a callback that triggers UI refresh when the operation completes
+	auto CompletionCallback = [this]() {
+		TriggerUIRefresh();
+	};
+	
+	ListLocksFuture = GitCommands->ListLocksAsync({}, CompletionCallback);
 }
 
 void FGitLFSManager::UnlockCurrentFile(bool bForce)
@@ -873,4 +881,12 @@ Element FGitLFSManager::CreateLogSection()
 
 	// Create a bordered log section that fills available space
 	return vbox(LogElements) | border | vscroll_indicator | yframe;
+}
+
+void FGitLFSManager::TriggerUIRefresh()
+{
+	if (Screen)
+	{
+		Screen->PostEvent(ftxui::Event::Custom);
+	}
 }

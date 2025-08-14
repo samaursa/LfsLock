@@ -61,7 +61,8 @@ public:
 	bool ForceUnlockFile(const std::string& FilePath, std::string& OutErrorMessage);
 
 	/** Async version of ListLocks with timeout and cancellation support */
-	std::future<FLockInfoArray> ListLocksAsync(const FAsyncConfig& Config = {});
+	std::future<FLockInfoArray> ListLocksAsync(const FAsyncConfig& Config = {}, 
+		std::function<void()> CompletionCallback = nullptr);
 
 	/** Async version of UnlockFile with timeout and cancellation support */
 	std::future<bool> UnlockFileAsync(const std::string& FilePath, 

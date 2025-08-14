@@ -1,5 +1,4 @@
 #include "GitLFSManager.h"
-#include "UIComponents.h"
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <filesystem>
@@ -7,73 +6,187 @@
 
 using namespace ftxui;
 
-FGitLFSManager::FGitLFSManager()
+FGitLFSManager::FGitLFSManager(const std::string& InRepoPath)
 	: bIsLoading(false)
-	, bButtonsEnabled(true)
+	, CurrentMode(EUIMode::Normal)
 {
-	// Auto-detect repository path
-	RepoPath = FGitCommands::FindGitRepoRoot();
+	// Use provided path or auto-detect repository path
+	std::string RepoPath = InRepoPath;
 	if (RepoPath.empty())
 	{
-		RepoPath = std::filesystem::current_path().string();
+		RepoPath = FGitCommands::FindGitRepoRoot();
+		if (RepoPath.empty())
+		{
+			RepoPath = std::filesystem::current_path().string();
+		}
 	}
 
 	GitCommands = std::make_unique<FGitCommands>(RepoPath);
-	
+
+	// Initialize components
+	Table = std::make_shared<FTableComponent>(
+		[this](int Index) { OnRowToggle(Index); },
+		[this] { return GetFilteredLocks(); },
+		[this] { return SearchText; }
+	);
+
+	Header = std::make_unique<FHeaderComponent>(RepoPath);
+
 	AddLogMessage("Git LFS Manager started");
-	if (!RepoPath.empty())
-	{
-		AddLogMessage("Auto-detected repository: " + RepoPath);
-	}
+	AddLogMessage("Repository: " + RepoPath);
 }
 
 FGitLFSManager::~FGitLFSManager() = default;
 
 Component FGitLFSManager::CreateComponent()
 {
-	auto RepoInput = FUIComponents::CreateRepoPathInput(RepoPath);
-	auto SearchInput = FUIComponents::CreateSearchInput(SearchText);
-	auto ButtonRow = FUIComponents::CreateButtonRow(
-		[this] { OnListLocks(); },
-		[this] { OnUnlockSelected(); },
-		[this] { OnForceUnlockSelected(); },
-		bButtonsEnabled
-	);
-	auto LogViewer = FUIComponents::CreateLogViewer(LogLines);
+	auto TableComponent = Table->CreateComponent();
+	
+	// Create search input component
+	auto SearchInput = Input(&SearchText, "");
+	auto CommandInput = Input(&CommandText, "");
 
-	auto ClearLogButton = Button("Clear Log", [this] { ClearLog(); });
-
+	// Create a simple container - we'll handle focus manually
 	MainComponent = Container::Vertical({
-		RepoInput,
+		TableComponent,
 		SearchInput,
-		ButtonRow,
-		ClearLogButton
+		CommandInput
 	});
 
-	return Renderer(MainComponent, [this, RepoInput, SearchInput, ButtonRow, LogViewer, ClearLogButton]
+	return Renderer(MainComponent, [this, TableComponent, SearchInput, CommandInput]
 	{
-		// Update git commands repo path if changed
-		if (GitCommands->GetRepoPath() != RepoPath)
-		{
-			GitCommands->SetRepoPath(RepoPath);
-		}
-
 		// Check for completed async operations
 		CheckAsyncOperations();
 
-		return vbox({
-			RepoInput->Render(),
-			separator(),
-			SearchInput->Render(),
-			separator(),
-			CreateTableComponent()->Render() | flex,
-			separator(),
-			ButtonRow->Render(),
-			separator(),
-			LogViewer->Render(),
-			ClearLogButton->Render() | center,
-			CreateStatusBar()
-		});
+		const auto& Selected = Table->GetSelectedIndices();
+		
+		Elements MainElements;
+		
+		// Header
+		MainElements.push_back(Header->CreateElement(CurrentLocks.size(), Selected.size(), bIsLoading));
+		MainElements.push_back(separator());
+		
+		// Main table (full width) - make it scrollable
+		MainElements.push_back(TableComponent->Render() | flex | vscroll_indicator | yframe);
+		
+		// Command line area
+		MainElements.push_back(separator());
+		
+		// Status/Command line
+		if (CurrentMode == EUIMode::Search)
+		{
+			auto SearchLine = hbox({
+				text("/") | color(Color::Yellow),
+				SearchInput->Render() | flex
+			});
+			MainElements.push_back(SearchLine);
+		}
+		else if (CurrentMode == EUIMode::Command)
+		{
+			auto CommandLine = hbox({
+				text(":") | color(Color::Yellow),
+				CommandInput->Render() | flex
+			});
+			MainElements.push_back(CommandLine);
+		}
+		else
+		{
+			// Show status line with recent log message
+			std::string StatusMessage = LogLines.empty() ? "Ready" : LogLines.back();
+			MainElements.push_back(text(StatusMessage) | color(Color::GrayLight));
+		}
+		
+		// Footer with key bindings
+		MainElements.push_back(FFooterComponent::CreateElement(Table->IsVisualMode()));
+
+		return vbox(MainElements) | border;
+	}) | CatchEvent([this, TableComponent, SearchInput, CommandInput](Event event) {
+		// Handle different modes
+		if (CurrentMode == EUIMode::Search)
+		{
+			if (event == Event::Return)
+			{
+				CommitSearch();
+				return true;
+			}
+			if (event == Event::Escape)
+			{
+				ExitCurrentMode();
+				return true;
+			}
+			// Forward all other events to search input
+			return SearchInput->OnEvent(event);
+		}
+		else if (CurrentMode == EUIMode::Command)
+		{
+			if (event == Event::Return)
+			{
+				CommitCommand();
+				return true;
+			}
+			if (event == Event::Escape)
+			{
+				ExitCurrentMode();
+				return true;
+			}
+			// Forward all other events to command input
+			return CommandInput->OnEvent(event);
+		}
+		else // Normal mode
+		{
+			// Search activation
+			if (event == Event::Character('/'))
+			{
+				EnterSearchMode();
+				return true;
+			}
+			
+			// Command activation
+			if (event == Event::Character(':'))
+			{
+				EnterCommandMode();
+				return true;
+			}
+			
+			// Vim-like shortcuts
+			if (event == Event::Character('r'))
+			{
+				OnRefresh();
+				return true;
+			}
+			if (event == Event::Character('u'))
+			{
+				OnUnlockSelected();
+				return true;
+			}
+			if (event == Event::Character('U'))
+			{
+				OnForceUnlockSelected();
+				return true;
+			}
+			if (event == Event::Character('c'))
+			{
+				OnClearLog();
+				return true;
+			}
+			if (event == Event::Character('q'))
+			{
+				OnQuit();
+				return true;
+			}
+			
+			// Escape key handling
+			if (event == Event::Escape)
+			{
+				// Clear all selections and exit modes
+				Table->ClearSelections();
+				Table->SetVisualMode(false);
+				return true;
+			}
+			
+			// Forward all other events (navigation, etc.) to the TableComponent
+			return TableComponent->OnEvent(event);
+		}
 	});
 }
 
@@ -83,105 +196,338 @@ void FGitLFSManager::Run()
 	Screen.Loop(CreateComponent());
 }
 
-void FGitLFSManager::OnListLocks()
+void FGitLFSManager::OnRefresh()
 {
-	if (bIsLoading)
-	{
-		return;
-	}
+	if (bIsLoading) return;
 
-	AddLogMessage("Listing Git LFS locks...");
+	AddLogMessage("Refreshing locks...");
 	RefreshLocks();
 }
 
 void FGitLFSManager::OnUnlockSelected()
 {
-	if (SelectedIndices.empty())
+	auto FilteredLocks = GetFilteredLocks();
+	int CursorPos = Table->GetCursor();
+	
+	if (FilteredLocks.empty() || CursorPos < 0 || CursorPos >= static_cast<int>(FilteredLocks.size()))
 	{
-		AddLogMessage("No files selected");
+		AddLogMessage("Warning: No valid file at cursor position for unlock operation");
 		return;
 	}
 
-	UnlockFiles(false);
+	if (bIsLoading)
+	{
+		AddLogMessage("Warning: Cannot unlock files while another operation is in progress");
+		return;
+	}
+
+	// Check if we're in visual mode and have a range selected
+	if (Table->IsVisualMode())
+	{
+		UnlockFiles(false);
+	}
+	else
+	{
+		// Unlock just the file at cursor position
+		UnlockCurrentFile(false);
+	}
 }
 
 void FGitLFSManager::OnForceUnlockSelected()
 {
-	if (SelectedIndices.empty())
+	auto FilteredLocks = GetFilteredLocks();
+	int CursorPos = Table->GetCursor();
+	
+	if (FilteredLocks.empty() || CursorPos < 0 || CursorPos >= static_cast<int>(FilteredLocks.size()))
 	{
-		AddLogMessage("No files selected");
+		AddLogMessage("Warning: No valid file at cursor position for force unlock operation");
 		return;
 	}
 
-	UnlockFiles(true);
-}
-
-void FGitLFSManager::OnRowClicked(int Index)
-{
-	if (SelectedIndices.find(Index) != SelectedIndices.end())
+	if (bIsLoading)
 	{
-		SelectedIndices.erase(Index);
+		AddLogMessage("Warning: Cannot force unlock files while another operation is in progress");
+		return;
+	}
+
+	// Check if we're in visual mode and have a range selected
+	if (Table->IsVisualMode())
+	{
+		UnlockFiles(true);
 	}
 	else
 	{
-		SelectedIndices.insert(Index);
+		// Force unlock just the file at cursor position
+		UnlockCurrentFile(true);
 	}
 }
 
-void FGitLFSManager::OnSearchChanged()
+void FGitLFSManager::OnQuit()
 {
-	// Search is handled in real-time by the UI filtering
+	// Cancel any ongoing operations
+	GitCommands->CancelAllOperations();
+	
+	// Exit the application
+	exit(0);
+}
+
+void FGitLFSManager::OnClearLog()
+{
+	LogLines.clear();
+	AddLogMessage("Log cleared");
+}
+
+void FGitLFSManager::EnterSearchMode()
+{
+	CurrentMode = EUIMode::Search;
+	SearchText.clear();
+	AddLogMessage("Search mode - type to search, Enter to apply, Esc to cancel");
+}
+
+void FGitLFSManager::EnterCommandMode()
+{
+	CurrentMode = EUIMode::Command;
+	CommandText.clear();
+	AddLogMessage("Command mode - type command, Enter to execute, Esc to cancel");
+}
+
+void FGitLFSManager::ExitCurrentMode()
+{
+	if (CurrentMode == EUIMode::Search)
+	{
+		SearchText.clear();
+		AddLogMessage("Search cancelled");
+	}
+	else if (CurrentMode == EUIMode::Command)
+	{
+		CommandText.clear();
+		AddLogMessage("Command cancelled");
+	}
+	
+	CurrentMode = EUIMode::Normal;
+}
+
+void FGitLFSManager::CommitSearch()
+{
+	CurrentMode = EUIMode::Normal;
+	if (SearchText.empty())
+	{
+		AddLogMessage("Search cleared");
+	}
+	else
+	{
+		AddLogMessage("Searching for: " + SearchText);
+	}
+}
+
+void FGitLFSManager::CommitCommand()
+{
+	CurrentMode = EUIMode::Normal;
+	
+	// Process command
+	if (CommandText == "q" || CommandText == "quit")
+	{
+		OnQuit();
+	}
+	else if (CommandText == "r" || CommandText == "refresh")
+	{
+		OnRefresh();
+	}
+	else if (CommandText == "clear")
+	{
+		OnClearLog();
+	}
+	else if (CommandText.empty())
+	{
+		AddLogMessage("Empty command");
+	}
+	else
+	{
+		AddLogMessage("Unknown command: " + CommandText);
+	}
+	
+	CommandText.clear();
+}
+
+// Public methods for testing
+FGitLFSManager::EUIMode FGitLFSManager::GetUIMode() const
+{
+	return CurrentMode;
+}
+
+const std::vector<std::string>& FGitLFSManager::GetLogLines() const
+{
+	return LogLines;
+}
+
+const std::string& FGitLFSManager::GetSearchText() const
+{
+	return SearchText;
+}
+
+const std::string& FGitLFSManager::GetCommandText() const
+{
+	return CommandText;
+}
+
+void FGitLFSManager::SetSearchText(const std::string& Text)
+{
+	SearchText = Text;
+}
+
+std::shared_ptr<FTableComponent> FGitLFSManager::GetTableComponent()
+{
+	return Table;
+}
+
+void FGitLFSManager::OnRowToggle(int Index)
+{
+	// The actual toggle logic is now handled in TableComponent::ToggleSelection(int Index)
+	// This callback can be used for additional logic if needed in the future
 }
 
 void FGitLFSManager::RefreshLocks()
 {
 	if (!GitCommands->IsValidGitRepo())
 	{
-		AddErrorMessage("Not a valid Git repository: " + RepoPath);
+		AddErrorMessage("Not a valid Git repository: " + GitCommands->GetRepoPath());
 		return;
 	}
 
 	bIsLoading = true;
-	UpdateButtonStates();
-	
 	ListLocksFuture = GitCommands->ListLocksAsync();
+}
+
+void FGitLFSManager::UnlockCurrentFile(bool bForce)
+{
+	auto FilteredLocks = GetFilteredLocks();
+	int CursorPos = Table->GetCursor();
+	
+	if (CursorPos < 0 || CursorPos >= static_cast<int>(FilteredLocks.size()))
+	{
+		AddErrorMessage("Invalid cursor position for unlock operation");
+		return;
+	}
+
+	const auto& Lock = FilteredLocks[CursorPos];
+	std::string FilePath = Lock.GetFullPath();
+	std::string Operation = bForce ? "Force unlocking" : "Unlocking";
+
+	// Validate repository state before starting operations
+	if (!GitCommands->IsValidGitRepo())
+	{
+		AddErrorMessage("Cannot unlock file: Not a valid Git repository");
+		return;
+	}
+
+	if (!GitCommands->IsGitLfsAvailable())
+	{
+		AddErrorMessage("Cannot unlock file: Git LFS is not available");
+		return;
+	}
+
+	AddLogMessage(Operation + " file: " + FilePath);
+
+	bIsLoading = true;
+
+	// Create error callback that includes file path for better error reporting
+	auto ErrorCallback = [this, FilePath, bForce](const std::string& Error) {
+		std::string Operation = bForce ? "Force unlock" : "Unlock";
+		AddErrorMessage(Operation + " failed for '" + FilePath + "': " + Error);
+	};
+
+	if (bForce)
+	{
+		UnlockOperations.emplace_back(
+			GitCommands->ForceUnlockFileAsync(FilePath, ErrorCallback),
+			FilePath,
+			true
+		);
+	}
+	else
+	{
+		UnlockOperations.emplace_back(
+			GitCommands->UnlockFileAsync(FilePath, ErrorCallback),
+			FilePath,
+			false
+		);
+	}
 }
 
 void FGitLFSManager::UnlockFiles(bool bForce)
 {
-	if (SelectedIndices.empty())
+	// This method is used for visual mode - unlock the visual range
+	if (!Table->IsVisualMode())
 	{
+		AddLogMessage("Error: UnlockFiles called but not in visual mode");
 		return;
 	}
 
 	auto FilteredLocks = GetFilteredLocks();
-	std::string Operation = bForce ? "Force unlocking" : "Unlocking";
+	int VisualStart = Table->GetVisualStart();
+	int VisualEnd = Table->GetCursor();
 	
-	AddLogMessage(Operation + " " + std::to_string(SelectedIndices.size()) + " file(s)...");
+	// Ensure proper range
+	if (VisualStart > VisualEnd)
+	{
+		std::swap(VisualStart, VisualEnd);
+	}
+
+	if (VisualStart < 0 || VisualEnd >= static_cast<int>(FilteredLocks.size()))
+	{
+		AddErrorMessage("Invalid visual selection range for unlock operation");
+		return;
+	}
+
+	std::string Operation = bForce ? "Force unlocking" : "Unlocking";
+	int FileCount = VisualEnd - VisualStart + 1;
+
+	// Validate repository state before starting operations
+	if (!GitCommands->IsValidGitRepo())
+	{
+		AddErrorMessage("Cannot unlock files: Not a valid Git repository");
+		return;
+	}
+
+	if (!GitCommands->IsGitLfsAvailable())
+	{
+		AddErrorMessage("Cannot unlock files: Git LFS is not available");
+		return;
+	}
+
+	AddLogMessage(Operation + " " + std::to_string(FileCount) + " file(s) in visual selection...");
 
 	bIsLoading = true;
-	UpdateButtonStates();
 
-	for (int Index : SelectedIndices)
+	// Start async unlock operations for the visual range
+	for (int Index = VisualStart; Index <= VisualEnd; ++Index)
 	{
-		if (Index >= 0 && Index < static_cast<int>(FilteredLocks.size()))
+		const auto& Lock = FilteredLocks[Index];
+		std::string FilePath = Lock.GetFullPath();
+
+		AddLogMessage("  - " + FilePath);
+
+		// Create error callback that includes file path for better error reporting
+		auto ErrorCallback = [this, FilePath, bForce](const std::string& Error) {
+			std::string Operation = bForce ? "Force unlock" : "Unlock";
+			AddErrorMessage(Operation + " failed for '" + FilePath + "': " + Error);
+		};
+
+		if (bForce)
 		{
-			const auto& Lock = FilteredLocks[Index];
-			
-			if (bForce)
-			{
-				UnlockFutures.push_back(GitCommands->ForceUnlockFileAsync(
-					Lock.GetFullPath(),
-					[this](const std::string& Error) { AddErrorMessage(Error); }
-				));
-			}
-			else
-			{
-				UnlockFutures.push_back(GitCommands->UnlockFileAsync(
-					Lock.GetFullPath(),
-					[this](const std::string& Error) { AddErrorMessage(Error); }
-				));
-			}
+			UnlockOperations.emplace_back(
+				GitCommands->ForceUnlockFileAsync(FilePath, ErrorCallback),
+				FilePath,
+				true
+			);
+		}
+		else
+		{
+			UnlockOperations.emplace_back(
+				GitCommands->UnlockFileAsync(FilePath, ErrorCallback),
+				FilePath,
+				false
+			);
 		}
 	}
 }
@@ -189,7 +535,7 @@ void FGitLFSManager::UnlockFiles(bool bForce)
 void FGitLFSManager::AddLogMessage(const std::string& Message)
 {
 	LogLines.push_back(Message);
-	if (LogLines.size() > 100) // Limit log size
+	if (LogLines.size() > 50) // Limit log size
 	{
 		LogLines.erase(LogLines.begin());
 	}
@@ -200,139 +546,126 @@ void FGitLFSManager::AddErrorMessage(const std::string& Message)
 	AddLogMessage("Error: " + Message);
 }
 
-void FGitLFSManager::ClearLog()
-{
-	LogLines.clear();
-}
-
-void FGitLFSManager::UpdateButtonStates()
-{
-	bButtonsEnabled = !bIsLoading;
-}
-
 void FGitLFSManager::CheckAsyncOperations()
 {
 	// Check list locks operation
-	if (ListLocksFuture.valid() && 
+	if (ListLocksFuture.valid() &&
 		ListLocksFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
 	{
 		CurrentLocks = ListLocksFuture.get();
-		SelectedIndices.clear();
-		
+		Table->ClearSelections();
+		Table->SetCursor(0);
+
 		AddLogMessage("Found " + std::to_string(CurrentLocks.size()) + " locked file(s)");
-		
+
 		bIsLoading = false;
-		UpdateButtonStates();
 	}
 
 	// Check unlock operations
-	for (auto It = UnlockFutures.begin(); It != UnlockFutures.end();)
+	int CompletedOperations = 0;
+	int SuccessfulOperations = 0;
+	
+	for (auto It = UnlockOperations.begin(); It != UnlockOperations.end();)
 	{
-		if (It->wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+		if (It->Future.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
 		{
-			bool bSuccess = It->get();
+			bool bSuccess = It->Future.get();
+			CompletedOperations++;
+			
 			if (bSuccess)
 			{
-				AddLogMessage("File unlocked successfully");
+				SuccessfulOperations++;
+				std::string Operation = It->bForceUnlock ? "Force unlocked" : "Unlocked";
+				AddLogMessage(Operation + " successfully: " + It->FilePath);
 			}
-			It = UnlockFutures.erase(It);
+			else
+			{
+				// Error was already logged by the error callback
+				std::string Operation = It->bForceUnlock ? "Force unlock" : "Unlock";
+				AddLogMessage(Operation + " failed: " + It->FilePath);
+			}
+			
+			It = UnlockOperations.erase(It);
 		}
 		else
 		{
 			++It;
 		}
 	}
+	
+	// Log completion summary if operations completed
+	if (CompletedOperations > 0)
+	{
+		AddLogMessage("Completed " + std::to_string(CompletedOperations) + " unlock operation(s), " + 
+			std::to_string(SuccessfulOperations) + " successful");
+	}
 
 	// If all unlock operations are complete, refresh locks
-	if (UnlockFutures.empty() && bIsLoading)
+	if (UnlockOperations.empty() && bIsLoading && !ListLocksFuture.valid())
 	{
 		bIsLoading = false;
-		UpdateButtonStates();
 		RefreshLocks(); // Refresh to show updated lock status
 	}
 }
 
-FLockInfoArray FGitLFSManager::GetFilteredLocks() const
+FLockInfoArray FGitLFSManager::GetFilteredLocks()
 {
-	return FUIComponents::FilterLocks(CurrentLocks, SearchText);
-}
-
-Component FGitLFSManager::CreateTableComponent()
-{
-	return Renderer([this]
+	FLockInfoArray Filtered = CurrentLocks;
+	
+	// Apply search text filter
+	if (!SearchText.empty())
 	{
-		auto FilteredLocks = GetFilteredLocks();
-		
-		if (FilteredLocks.empty())
+		FLockInfoArray SearchFiltered;
+		std::string LowerSearch = SearchText;
+		std::transform(LowerSearch.begin(), LowerSearch.end(), LowerSearch.begin(), ::tolower);
+
+		for (const auto& Lock : Filtered)
 		{
-			return text("No locks found") | center | border;
-		}
+			std::string LowerUser = Lock.User;
+			std::string LowerFile = Lock.FileName;
+			std::string LowerPath = Lock.FilePath;
+			std::string LowerFullPath = Lock.GetFullPath();
 
-		// Create clickable table
-		Elements Rows;
-		
-		// Header
-		auto HeaderRow = hbox({
-			text("☐") | size(WIDTH, EQUAL, 3),
-			separator(),
-			text("User") | size(WIDTH, EQUAL, 15) | center,
-			separator(),
-			text("File Name") | size(WIDTH, EQUAL, 30),
-			separator(),
-			text("File Path") | flex
-		});
-		Rows.push_back(HeaderRow | bold);
+			std::transform(LowerUser.begin(), LowerUser.end(), LowerUser.begin(), ::tolower);
+			std::transform(LowerFile.begin(), LowerFile.end(), LowerFile.begin(), ::tolower);
+			std::transform(LowerPath.begin(), LowerPath.end(), LowerPath.begin(), ::tolower);
+			std::transform(LowerFullPath.begin(), LowerFullPath.end(), LowerFullPath.begin(), ::tolower);
 
-		// Data rows
-		for (size_t i = 0; i < FilteredLocks.size(); ++i)
-		{
-			const auto& Lock = FilteredLocks[i];
-			bool bIsSelected = SelectedIndices.find(i) != SelectedIndices.end();
-			Color UserColor = FUIComponents::GetUserColor(Lock.User);
-
-			auto Row = hbox({
-				text(bIsSelected ? "☑" : "☐") | size(WIDTH, EQUAL, 3),
-				separator(),
-				text(Lock.User) | size(WIDTH, EQUAL, 15) | center | color(UserColor),
-				separator(),
-				text(Lock.FileName) | size(WIDTH, EQUAL, 30),
-				separator(),
-				text(Lock.GetDisplayPath()) | flex
-			});
-
-			if (bIsSelected)
+			if (LowerUser.find(LowerSearch) != std::string::npos ||
+				LowerFile.find(LowerSearch) != std::string::npos ||
+				LowerPath.find(LowerSearch) != std::string::npos ||
+				LowerFullPath.find(LowerSearch) != std::string::npos)
 			{
-				Row = Row | bgcolor(Color::RGB(50, 50, 100));
+				SearchFiltered.push_back(Lock);
 			}
-
-			Rows.push_back(Row);
 		}
-
-		return vbox(Rows) | border;
-	});
-}
-
-Component FGitLFSManager::CreateControlsComponent()
-{
-	return Container::Vertical({});
-}
-
-Element FGitLFSManager::CreateStatusBar() const
-{
-	std::string Status;
-	if (bIsLoading)
-	{
-		Status = "Loading...";
-	}
-	else
-	{
-		Status = "Ready - " + std::to_string(CurrentLocks.size()) + " locks, " + 
-		         std::to_string(SelectedIndices.size()) + " selected";
+		Filtered = SearchFiltered;
 	}
 
-	return hbox({
-		text(Status),
+	return Filtered;
+}
+
+Element FGitLFSManager::CreateLayout()
+{
+	const auto& Selected = Table->GetSelectedIndices();
+
+	return vbox({
+		Header->CreateElement(CurrentLocks.size(), Selected.size(), bIsLoading),
 		separator(),
-		text("Repository: " + (RepoPath.empty() ? "Not set" : RepoPath))
-	}) | border;
+		hbox({
+			vbox({
+				text("SIDEBAR") | bold,
+				separator(),
+				text("Search, filters, and actions would go here")
+			}) | size(WIDTH, EQUAL, 30) | border,
+			separator(),
+			vbox({
+				text("TABLE") | bold,
+				separator(),
+				text("Lock data table would go here")
+			}) | flex | border
+		}) | flex,
+		separator(),
+		FFooterComponent::CreateElement(Table->IsVisualMode())
+	});
 }

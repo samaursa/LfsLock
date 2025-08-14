@@ -102,6 +102,20 @@ Component FTableComponent::CreateComponent()
 			VisibleCount++;
 		}
 		
+		// Add padding rows at the end to allow scrolling past the last real entry
+		const int PaddingRows = 5; // Add 5 empty rows for padding
+		int PaddingAdded = 0;
+		while (VisibleCount < MaxVisibleRows && PaddingAdded < PaddingRows)
+		{
+			// Only add padding if we're showing the end of the real data
+			if (ViewportStart + VisibleCount >= static_cast<int>(Rows.size()))
+			{
+				AllElements.push_back(text("") | size(HEIGHT, EQUAL, 1)); // Empty padding row
+				PaddingAdded++;
+			}
+			VisibleCount++;
+		}
+		
 		// Add scroll indicators if needed
 		Elements ScrollElements;
 		if (ViewportStart > 0)
@@ -228,9 +242,10 @@ void FTableComponent::MoveCursor(int Delta)
 	}
 
 	int NewCursor = Cursor + Delta;
-	int MaxIndex = static_cast<int>(FilteredLocks.size()) - 1;
+	const int PaddingRows = 5; // Same as in render method
+	int MaxIndex = static_cast<int>(FilteredLocks.size()) - 1 + PaddingRows; // Allow cursor in padding area
 	
-	// Clamp to valid range
+	// Clamp to valid range (including padding)
 	Cursor = std::max(0, std::min(NewCursor, MaxIndex));
 }
 
